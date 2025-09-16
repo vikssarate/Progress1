@@ -61,8 +61,8 @@ input.inline{border:none;border-bottom:1px dashed var(--line);border-radius:0;pa
 .pdfWrap{margin-top:10px}
 .pdfWrap iframe{width:100%;height:70vh;border:1px solid var(--line);border-radius:12px;background:#fff}
 .pastList{display:flex;flex-direction:column;gap:10px;margin-top:8px}
-.pastItem{display:flex;flex-direction:column;gap:6px;border:1px dashed var(--line);border-radius:10px;padding:8px}
-.pastHead{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.pastItem, .noteItem{display:flex;flex-direction:column;gap:6px;border:1px dashed var(--line);border-radius:10px;padding:8px}
+.pastHead, .noteHead{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
 
 @media (max-width:520px){
   .bar{min-width:160px}
@@ -105,7 +105,7 @@ const mount = $("#mount");
 const examMount = $("#examMount");
 const overviewMount = $("#overviewMount");
 const savedBadge = $("#savedBadge");
-const LSK = "subject_topic_chunk_progress_v1"; // same key, data remains
+const LSK = "subject_topic_chunk_progress_v1"; // unchanged storage key
 
 let state = load() ?? {};
 let saveTimer;
@@ -135,19 +135,24 @@ function normalize(){
 
       if(!ex.selection) ex.selection = { required:null, total:null };
 
-      // Response sheet
       if(typeof ex.responseUrl!=="string") ex.responseUrl = "";
 
-      // Question Papers (current + past)
       if(!ex.questionPapers) ex.questionPapers = { currentUrl:"", pastUrls:[] };
       if(typeof ex.questionPapers.currentUrl!=="string") ex.questionPapers.currentUrl = "";
       if(!Array.isArray(ex.questionPapers.pastUrls)) ex.questionPapers.pastUrls = [];
 
-      // Subjects & topics
+      // subjects/topics & notes
       ex.subjects.forEach(s=>{
         if(typeof s.collapsed!=="boolean") s.collapsed=false;
         (s.topics||[]).forEach(t=>{
-          if (typeof t.noteUrl !== "string") t.noteUrl = ""; // NEW: topic notes link
+          // migrate old single noteUrl → notes[]
+          if (Array.isArray(t.notes) === false) t.notes = [];
+          if (typeof t.noteUrl === "string" && t.noteUrl.trim()){
+            t.notes.unshift({ id: uid(), title: "Notes", url: t.noteUrl.trim() });
+            t.noteUrl = ""; // clear legacy field
+          }
+          // ensure shape
+          t.notes = (t.notes||[]).map(n=>({ id: n.id||uid(), title: String(n.title||"Untitled"), url: String(n.url||"") }));
         });
       });
     });
@@ -156,7 +161,7 @@ function normalize(){
     if(!state.ui.tab) state.ui.tab = "subjects";
     return;
   }
-  // Older single-exam schema → migrate to multi-exam
+  // Older single-exam schema
   if(state.subjects){
     const examId = uid();
     const name = state.exam?.name || "Untitled Exam";
@@ -176,22 +181,9 @@ function normalize(){
     };
     return;
   }
-  // Empty fresh state
+  // Empty
   const id = uid();
-  state = {
-    exams:[{
-      id, name:"Untitled Exam",
-      syllabusUrl:"",
-      notifications:{currentUrl:"",pastUrls:[]},
-      cutoff:{currentUrl:"",pastUrls:[]},
-      selection:{required:null,total:null},
-      responseUrl:"",
-      questionPapers:{currentUrl:"",pastUrls:[]},
-      subjects:[]
-    }],
-    currentExamId:id,
-    ui:{tab:"subjects"}
-  };
+  state = { exams:[{ id, name:"Untitled Exam", syllabusUrl:"", notifications:{currentUrl:"",pastUrls:[]}, cutoff:{currentUrl:"",pastUrls:[]}, selection:{required:null,total:null}, responseUrl:"", questionPapers:{currentUrl:"",pastUrls:[]}, subjects:[] }], currentExamId:id, ui:{tab:"subjects"} };
 }
 function currentExam(){ return state.exams.find(e=>e.id===state.currentExamId) || state.exams[0]; }
 
@@ -211,32 +203,14 @@ function examStats(exam){
 }
 
 /* ---------- exam CRUD ---------- */
-function addExam(name){
-  const id=uid();
-  state.exams.push({
-    id, name:name||"New Exam",
-    syllabusUrl:"",
-    notifications:{currentUrl:"", pastUrls:[]},
-    cutoff:{currentUrl:"", pastUrls:[]},
-    selection:{ required:null, total:null },
-    responseUrl:"",
-    questionPapers:{currentUrl:"", pastUrls:[]},
-    subjects:[]
-  });
-  state.currentExamId=id;
-}
+function addExam(name){ const id=uid(); state.exams.push({ id, name:name||"New Exam", syllabusUrl:"", notifications:{currentUrl:"", pastUrls:[]}, cutoff:{currentUrl:"", pastUrls:[]}, selection:{ required:null, total:null }, responseUrl:"", questionPapers:{currentUrl:"", pastUrls:[]}, subjects:[] }); state.currentExamId=id; }
 function renameExam(id,newName){ const ex=state.exams.find(e=>e.id===id); if(!ex) return; ex.name=newName||"Untitled Exam"; }
 function removeExam(id){
   const i=state.exams.findIndex(e=>e.id===id); if(i<0) return;
   state.exams.splice(i,1);
   if(state.exams.length===0){
     const idNew=uid();
-    state.exams.push({
-      id:idNew, name:"Untitled Exam",
-      syllabusUrl:"", notifications:{currentUrl:"",pastUrls:[]},
-      cutoff:{currentUrl:"",pastUrls:[]}, selection:{required:null,total:null},
-      responseUrl:"", questionPapers:{currentUrl:"",pastUrls:[]}, subjects:[]
-    });
+    state.exams.push({ id:idNew, name:"Untitled Exam", syllabusUrl:"", notifications:{currentUrl:"",pastUrls:[]}, cutoff:{currentUrl:"",pastUrls:[]}, selection:{required:null,total:null}, responseUrl:"", questionPapers:{currentUrl:"",pastUrls:[]}, subjects:[] });
     state.currentExamId=idNew;
   }else if(state.currentExamId===id){ state.currentExamId=state.exams[0].id; }
 }
@@ -247,12 +221,7 @@ function addSubject(name){ const ex=currentExam(); if(!ex) return; ex.subjects.p
 function removeSubject(id){ const ex=currentExam(); if(!ex) return; const i=ex.subjects.findIndex(s=>s.id===id); if(i>=0) ex.subjects.splice(i,1); }
 function renameSubject(id,name){ const ex=currentExam(); if(!ex) return; const s=ex.subjects.find(s=>s.id===id); if(!s) return; s.name=name||"Untitled"; }
 function toggleSubject(id){ const ex=currentExam(); if(!ex) return; const s=ex.subjects.find(s=>s.id===id); if(!s) return; s.collapsed=!s.collapsed; }
-function addTopic(subjectId,name,chunks){
-  const ex=currentExam(); if(!ex) return;
-  const s=ex.subjects.find(s=>s.id===subjectId); if(!s) return;
-  chunks=Math.max(1,Math.min(500,Number(chunks||1)));
-  s.topics.push({ id:uid(), name:name||"Untitled topic", chunks, completed:Array(chunks).fill(false), noteUrl:"" });
-}
+function addTopic(subjectId,name,chunks){ const ex=currentExam(); if(!ex) return; const s=ex.subjects.find(s=>s.id===subjectId); if(!s) return; chunks=Math.max(1,Math.min(500,Number(chunks||1))); s.topics.push({ id:uid(), name:name||"Untitled topic", chunks, completed:Array(chunks).fill(false), notes:[] }); }
 function removeTopic(subjectId,topicId){ const ex=currentExam(); if(!ex) return; const s=ex.subjects.find(s=>s.id===subjectId); if(!s) return; const i=s.topics.findIndex(t=>t.id===topicId); if(i>=0) s.topics.splice(i,1); }
 function editTopic(subjectId,topicId,newName,newChunks){
   const ex=currentExam(); if(!ex) return; const s=ex.subjects.find(s=>s.id===subjectId); if(!s) return; const t=s.topics.find(t=>t.id===topicId); if(!t) return;
@@ -262,12 +231,27 @@ function editTopic(subjectId,topicId,newName,newChunks){
 function toggleChunk(subjectId,topicId,idx){ const ex=currentExam(); if(!ex) return; const s=ex.subjects.find(s=>s.id===subjectId); if(!s) return; const t=s.topics.find(t=>t.id===topicId); if(!t) return; t.completed[idx]=!t.completed[idx]; }
 function setAllChunks(subjectId,topicId,val){ const ex=currentExam(); if(!ex) return; const s=ex.subjects.find(s=>s.id===subjectId); if(!s) return; const t=s.topics.find(t=>t.id===topicId); if(!t) return; t.completed=Array(t.chunks).fill(!!val); }
 
-/* ---------- Topic notes helper ---------- */
-function setTopicNoteUrl(subjectId, topicId, url){
-  const ex=currentExam(); if(!ex) return;
-  const s=ex.subjects.find(s=>s.id===subjectId); if(!s) return;
-  const t=s.topics.find(t=>t.id===topicId); if(!t) return;
-  t.noteUrl = url || "";
+/* ---------- Notes helpers (multiple per topic) ---------- */
+function topicRef(subjectId, topicId){
+  const ex=currentExam(); if(!ex) return null;
+  const s=ex.subjects.find(s=>s.id===subjectId); if(!s) return null;
+  const t=s.topics.find(t=>t.id===topicId); if(!t) return null;
+  return t;
+}
+function addTopicNote(subjectId, topicId, title, url){
+  const t=topicRef(subjectId,topicId); if(!t) return;
+  if(!Array.isArray(t.notes)) t.notes=[];
+  t.notes.unshift({ id:uid(), title:title?.trim()||"Untitled", url:url?.trim()||"" });
+}
+function updateTopicNote(subjectId, topicId, noteId, title, url){
+  const t=topicRef(subjectId,topicId); if(!t) return;
+  const n=t.notes.find(n=>n.id===noteId); if(!n) return;
+  n.title = title?.trim() ?? n.title;
+  n.url   = url?.trim()   ?? n.url;
+}
+function removeTopicNote(subjectId, topicId, noteId){
+  const t=topicRef(subjectId,topicId); if(!t) return;
+  t.notes = t.notes.filter(n=>n.id!==noteId);
 }
 
 /* ---------- Drive helpers ---------- */
@@ -288,7 +272,7 @@ function makePdfEmbed(url){
   return `https://drive.google.com/viewerng/viewer?embedded=true&url=${encodeURIComponent(url)}`;
 }
 
-/* ---------- helpers for extra tabs ---------- */
+/* ---------- extras (syllabus/notifications/cutoff/selection/response/QP) ---------- */
 function setSyllabusUrl(url){ const ex=currentExam(); if(!ex) return; ex.syllabusUrl=url||""; }
 
 // Notifications
@@ -318,7 +302,7 @@ function makePastCutoffCurrent(idx){
   ex.cutoff.currentUrl = url;
 }
 
-// Selection marks
+// Selection
 function setSelection(required,total){
   const ex=currentExam(); if(!ex) return;
   ex.selection = {
@@ -331,7 +315,7 @@ function clearSelection(){ const ex=currentExam(); if(!ex) return; ex.selection 
 // Response sheet
 function setResponseUrl(url){ const ex=currentExam(); if(!ex) return; ex.responseUrl = url || ""; }
 
-/* ---------- Question Papers helpers ---------- */
+// Question papers
 function setCurrentQP(url){ const ex=currentExam(); if(!ex) return; if(!ex.questionPapers) ex.questionPapers={currentUrl:"",pastUrls:[]}; ex.questionPapers.currentUrl = url || ""; }
 function addPastQP(url){ const ex=currentExam(); if(!ex) return; if(!ex.questionPapers) ex.questionPapers={currentUrl:"",pastUrls:[]}; if(url) ex.questionPapers.pastUrls.unshift(url); }
 function removePastQP(idx){ const ex=currentExam(); if(!ex) return; ex.questionPapers.pastUrls.splice(idx,1); }
@@ -464,25 +448,21 @@ function renderSubjects(){
           </div>
           <div class="chips" id="chips-${t.id}"></div>
 
-          <!-- NEW: Notes PDF block per topic -->
-          ${(() => {
-            const nurl = t.noteUrl || "";
-            const emb  = nurl ? makePdfEmbed(nurl) : "";
-            return `
-              <div class="card" style="margin-top:8px;padding:8px">
-                <div class="row">
-                  <span class="small">Notes PDF:</span>
-                  <input id="note-${t.id}" style="min-width:240px;flex:1" placeholder="Paste Google Drive link (or any PDF URL)" value="${escapeHtml(nurl)}"/>
-                  <button onclick="dirty(()=> setTopicNoteUrl('${s.id}','${t.id}', document.getElementById('note-${t.id}').value.trim()))">Save</button>
-                  ${nurl ? `
-                    <a class="btn" href="${nurl}" target="_blank" rel="noopener">Open</a>
-                    <button class="danger" onclick="dirty(()=> setTopicNoteUrl('${s.id}','${t.id}',''))">Clear</button>
-                  ` : ``}
-                </div>
-                ${nurl ? `<div class="pdfWrap"><iframe src="${emb}" allow="autoplay"></iframe></div>` : ``}
-              </div>
-            `;
-          })()}
+          <!-- MULTI NOTES BLOCK -->
+          <details style="margin-top:10px" open>
+            <summary><strong>🗒️ Notes PDFs</strong> <span class="small">(${t.notes?.length||0})</span></summary>
+            <div class="row" style="margin-top:8px">
+              <input id="newNoteTitle-${t.id}" placeholder="Title (e.g., Chapter summary)" style="min-width:160px;flex:1"/>
+              <input id="newNoteUrl-${t.id}" placeholder="Paste Drive link or PDF URL" style="min-width:240px;flex:2"/>
+              <button onclick="(function(){
+                const title=document.getElementById('newNoteTitle-${t.id}').value;
+                const url=document.getElementById('newNoteUrl-${t.id}').value;
+                if(!url.trim()){ alert('Paste a PDF link'); return; }
+                dirty(()=> addTopicNote('${s.id}','${t.id}', title, url));
+              })()">Add</button>
+            </div>
+            <div id="notesWrap-${t.id}" class="pastList" style="margin-top:8px"></div>
+          </details>
         `;
         card.appendChild(topic);
 
@@ -493,6 +473,32 @@ function renderSubjects(){
           chip.title=t.completed[i]?"Completed — tap to undo":"Not done — tap to complete";
           chip.onclick=()=> dirty(()=> toggleChunk(s.id,t.id,i));
           chipsWrap.appendChild(chip);
+        }
+
+        // render notes list
+        const notesWrap = topic.querySelector(`#notesWrap-${t.id}`);
+        if(!t.notes || t.notes.length===0){
+          notesWrap.innerHTML = `<div class="small">No notes added yet.</div>`;
+        }else{
+          notesWrap.innerHTML = t.notes.map(n=>{
+            const emb = n.url ? makePdfEmbed(n.url) : "";
+            return `
+              <div class="noteItem">
+                <div class="noteHead">
+                  <div class="row" style="gap:8px">
+                    <input class="inline" value="${escapeHtml(n.title)}" id="title-${n.id}" placeholder="Title"/>
+                    <a class="link small" href="${escapeHtml(n.url)}" target="_blank" rel="noopener">${escapeHtml(n.url)}</a>
+                  </div>
+                  <div class="row">
+                    <button onclick="dirty(()=> updateTopicNote('${s.id}','${t.id}','${n.id}', document.getElementById('title-${n.id}').value, '${escapeHtml(n.url)}'))">Save</button>
+                    <a class="btn" href="${escapeHtml(n.url)}" target="_blank" rel="noopener">Open</a>
+                    <button class="danger" onclick="dirty(()=> removeTopicNote('${s.id}','${t.id}','${n.id}'))">Delete</button>
+                  </div>
+                </div>
+                ${n.url ? `<details><summary>Preview</summary><div class="pdfWrap" style="margin-top:6px"><iframe src="${emb}" allow="autoplay"></iframe></div></details>` : ``}
+              </div>
+            `;
+          }).join("");
         }
       }
       const bulk=document.createElement("details"); bulk.id=`bulk-${s.id}`; bulk.style.marginTop="10px";
@@ -851,14 +857,7 @@ function onBulkApply(subjectId){
   const ta=document.getElementById(`bulktext-${subjectId}`); if(!ta) return;
   const lines=ta.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   if(!lines.length){ alert("Nothing to add."); return; }
-  dirty(()=> {
-    for(const line of lines){
-      const m=line.split("|");
-      const name=(m[0]||"Untitled topic").trim();
-      const chunks=m[1]?Math.floor(Number(m[1])):1;
-      addTopic(subjectId, name, Number.isFinite(chunks)&&chunks>0?chunks:1);
-    }
-  });
+  dirty(()=> { for(const line of lines){ const m=line.split("|"); const name=(m[0]||"Untitled topic").trim(); const chunks=m[1]?Math.floor(Number(m[1])):1; addTopic(subjectId, name, Number.isFinite(chunks)&&chunks>0?chunks:1); } });
   ta.value=""; const det=document.getElementById(`bulk-${subjectId}`); if(det) det.open=false;
 }
 function onToggleSubject(subjectId){ dirty(()=> toggleSubject(subjectId)); }
@@ -880,11 +879,8 @@ function onExport(){
 }
 async function onImport(e){
   const file=e.target.files?.[0]; if(!file) return;
-  try{
-    const text=await file.text();
-    state=JSON.parse(text);
-    normalize(); save(); render();
-  }catch(err){ alert("Import failed: " + err.message); }
+  try{ const text=await file.text(); state=JSON.parse(text); normalize(); save(); render(); }
+  catch(err){ alert("Import failed: " + err.message); }
   finally{ e.target.value=""; }
 }
 $("#exportBtn").onclick = onExport;
@@ -898,18 +894,20 @@ $("#demoBtn").onclick = ()=>{
 function demoData(){
   const e1={ id:uid(), name:"RRB JE 2025", syllabusUrl:"", notifications:{ currentUrl:"", pastUrls:[] }, cutoff:{ currentUrl:"", pastUrls:[] }, selection:{ required:180, total:300 }, responseUrl:"", questionPapers:{ currentUrl:"", pastUrls:[] }, subjects:[
     { id:uid(), name:"History", collapsed:false, topics:[
-      { id:uid(), name:"President of India", chunks:2, completed:[true,false], noteUrl:"" },
-      { id:uid(), name:"PM of India", chunks:3, completed:[false,false,false], noteUrl:"" },
-      { id:uid(), name:"Organisation by Indian", chunks:5, completed:[false,false,false,false,false], noteUrl:"" },
+      { id:uid(), name:"President of India", chunks:2, completed:[true,false], notes:[
+        {id:uid(), title:"Overview notes", url:""},
+      ] },
+      { id:uid(), name:"PM of India", chunks:3, completed:[false,false,false], notes:[] },
+      { id:uid(), name:"Organisation by Indian", chunks:5, completed:[false,false,false,false,false], notes:[] },
     ]},
     { id:uid(), name:"Physics", collapsed:true, topics:[] }
   ]};
   const e2={ id:uid(), name:"SSC JE 2025", syllabusUrl:"", notifications:{ currentUrl:"", pastUrls:[] }, cutoff:{ currentUrl:"", pastUrls:[] }, selection:{ required:null, total:null }, responseUrl:"", questionPapers:{ currentUrl:"", pastUrls:[] }, subjects:[
     { id:uid(), name:"Strength of Materials", collapsed:false, topics:[
-      { id:uid(), name:"Bending Stresses", chunks:6, completed:[true,true,true,false,false,false], noteUrl:"" }
+      { id:uid(), name:"Bending Stresses", chunks:6, completed:[true,true,true,false,false,false], notes:[] }
     ]}
   ]};
-  return { exams:[e1,e2], currentExamId:e1.id, ui:{tab:"qp"} };
+  return { exams:[e1,e2], currentExamId:e1.id, ui:{tab:"subjects"} };
 }
 
 /* ---------- boot ---------- */
